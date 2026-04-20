@@ -46,6 +46,10 @@ classes and functions.
 ```
 
 ```{eval-rst}
+.. autofunction:: show_params_option
+```
+
+```{eval-rst}
 .. autofunction:: pass_context
 ```
 

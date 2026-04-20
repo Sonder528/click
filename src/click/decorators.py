@@ -598,7 +598,6 @@ def show_params_option(*param_decls: str, **kwargs: t.Any) -> t.Callable[[FC], F
 
     kwargs.setdefault("is_flag", True)
     kwargs.setdefault("expose_value", False)
-    kwargs.setdefault("is_eager", True)
     kwargs.setdefault(
         "help",
         _("Show detailed parameter information (values and sources) and exit."),

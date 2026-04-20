@@ -883,13 +883,53 @@ class Context:
         """
         return dict(self._parameter_source)
 
+    def _get_param_by_name(self, name: str) -> Parameter | None:
+        """Get a Parameter object by its name from the current command.
+
+        :meta private:
+        """
+        for param in self.command.params:
+            if param.name == name:
+                return param
+        help_option = self.command.get_help_option(self)
+        if help_option is not None and help_option.name == name:
+            return help_option
+        return None
+
+    def _is_parameter_visible(self, name: str) -> bool:
+        """Check if a parameter should be visible in output.
+
+        A parameter is visible if:
+        - It has expose_value=True (so it's in ctx.params)
+        - It is not hidden (hidden=False)
+
+        :meta private:
+        """
+        if name not in self.params:
+            return False
+        param = self._get_param_by_name(name)
+        if param is None:
+            return True
+        if isinstance(param, Option):
+            return not param.hidden
+        return True
+
     def get_parameter_info(self, name: str) -> dict[str, t.Any] | None:
-        """Get detailed information about a parameter, including its value
-        and source.
+        """Get detailed information about a parameter, including its value,
+        source, type, and other metadata.
 
         :param name: The name of the parameter.
-        :return: A dictionary with ``'value'`` and ``'source'`` keys, or
-            ``None`` if the parameter is not found.
+        :return: A dictionary with parameter information, or ``None`` if
+            the parameter is not found or is hidden.
+            The dictionary contains:
+            - ``'name'``: The parameter name
+            - ``'value'``: The parameter value
+            - ``'source'``: The :class:`~click.core.ParameterSource`
+            - ``'type'``: The parameter type ('option' or 'argument')
+            - ``'is_flag'``: Whether it's a flag (for options)
+            - ``'opts'``: List of option names (e.g., ['--name', '-n'])
+            - ``'hidden'``: Whether the parameter is hidden
+            - ``'param'``: The original Parameter object
 
         .. versionadded:: 8.3
         """
@@ -897,22 +937,43 @@ class Context:
             return None
 
         source = self.get_parameter_source(name)
-        return {
+        param = self._get_param_by_name(name)
+
+        result: dict[str, t.Any] = {
             "name": name,
             "value": self.params.get(name),
             "source": source,
+            "type": "unknown",
+            "is_flag": False,
+            "opts": [],
+            "hidden": False,
+            "param": param,
         }
 
-    def get_all_parameter_info(self) -> list[dict[str, t.Any]]:
-        """Get detailed information about all parameters, including their
-        values and sources.
+        if param is not None:
+            result["type"] = param.param_type_name
+            result["hidden"] = getattr(param, "hidden", False)
+            if isinstance(param, Option):
+                result["is_flag"] = param.is_flag
+                result["opts"] = param.opts + param.secondary_opts
+
+        return result
+
+    def get_all_parameter_info(
+        self,
+        include_hidden: bool = False,
+    ) -> list[dict[str, t.Any]]:
+        """Get detailed information about all parameters in this context.
 
         This method returns a list of dictionaries, each containing
-        information about a parameter. For nested commands, it will also
-        include information from parent contexts.
+        information about a parameter. By default, hidden parameters
+        are excluded.
 
-        :return: A list of dictionaries, each with ``'name'``, ``'value'``,
-            ``'source'``, and ``'command'`` keys.
+        :param include_hidden: If ``True``, include hidden options in the
+            result. Defaults to ``False``.
+        :return: A list of dictionaries, each with detailed parameter
+            information. See :meth:`get_parameter_info` for the dictionary
+            structure.
 
         .. versionadded:: 8.3
         """
@@ -920,12 +981,30 @@ class Context:
         command_name = self.info_name or self.command.name or "unknown"
 
         for name in self.params:
+            if not include_hidden and not self._is_parameter_visible(name):
+                continue
             info = self.get_parameter_info(name)
             if info is not None:
                 info["command"] = command_name
                 result.append(info)
 
         return result
+
+    def _get_context_hierarchy(self) -> list[Context]:
+        """Get the context hierarchy from root to current context.
+
+        :return: A list of contexts, ordered from root (first) to
+            current (last).
+
+        :meta private:
+        """
+        hierarchy: list[Context] = []
+        ctx: Context | None = self
+        while ctx is not None:
+            hierarchy.append(ctx)
+            ctx = ctx.parent
+        hierarchy.reverse()
+        return hierarchy
 
     def format_parameter_sources(
         self,
@@ -935,8 +1014,11 @@ class Context:
         """Format parameter source information as a human-readable string.
 
         This method creates a formatted string showing each parameter's
-        name, value, and source. It's useful for debugging parameter
+        name, value, source, and type. It's useful for debugging parameter
         resolution issues.
+
+        For nested commands, parameters are displayed from the root command
+        to the current subcommand, making it easy to trace the flow.
 
         :param include_hidden: If ``True``, include hidden options in the
             output. Defaults to ``False``.
@@ -961,7 +1043,9 @@ class Context:
             if isinstance(value, str):
                 return repr(value)
             if isinstance(value, (list, tuple)):
-                return ", ".join(format_value(v) for v in value)
+                if not value:
+                    return "()"
+                return "(" + ", ".join(format_value(v) for v in value) + ")"
             try:
                 return str(value)
             except Exception:
@@ -972,42 +1056,72 @@ class Context:
                 return "Unknown"
             return sources_info.get(source, source.name)
 
-        all_info: list[dict[str, t.Any]] = []
+        def format_param_type(info: dict[str, t.Any]) -> str:
+            param_type = info.get("type", "unknown")
+            is_flag = info.get("is_flag", False)
+            if param_type == "option" and is_flag:
+                return "flag"
+            return param_type
 
+        all_contexts: list[Context] = []
         if include_parents:
-            ctx: Context | None = self
-            while ctx is not None:
-                all_info.extend(ctx.get_all_parameter_info())
-                ctx = ctx.parent
+            all_contexts = self._get_context_hierarchy()
         else:
-            all_info.extend(self.get_all_parameter_info())
+            all_contexts = [self]
 
-        if not all_info:
+        has_parameters = False
+        for ctx in all_contexts:
+            if ctx.get_all_parameter_info(include_hidden=include_hidden):
+                has_parameters = True
+                break
+
+        if not has_parameters:
             return "No parameters found."
 
-        lines.append("=" * 70)
+        lines.append("=" * 78)
         lines.append("Parameter Source Information")
-        lines.append("=" * 70)
+        lines.append("=" * 78)
+        lines.append("")
 
-        current_command: str | None = None
-        for info in all_info:
-            cmd = info.get("command", "unknown")
-            if cmd != current_command:
-                if current_command is not None:
-                    lines.append("")
-                lines.append(f"Command: {cmd}")
-                lines.append("-" * 70)
-                current_command = cmd
+        for i, ctx in enumerate(all_contexts):
+            params = ctx.get_all_parameter_info(include_hidden=include_hidden)
+            if not params:
+                continue
 
-            name = info["name"]
-            value = info.get("value")
-            source = info.get("source")
+            command_name = ctx.info_name or ctx.command.name or "unknown"
+            prefix = "  " * i
+            indent = "  " * (i + 1)
 
-            lines.append(
-                f"  {name:<25} = {format_value(value):<30} ({format_source(source)})"
-            )
+            if i > 0:
+                lines.append(f"{prefix}  ↓")
+            lines.append(f"{prefix}Command: {command_name}")
+            lines.append(f"{prefix}{'-' * (78 - len(prefix))}")
 
-        lines.append("=" * 70)
+            for info in params:
+                name = info["name"]
+                value = info.get("value")
+                source = info.get("source")
+                param_type = format_param_type(info)
+                opts = info.get("opts", [])
+
+                opts_str = ""
+                if opts:
+                    opts_str = f" [{', '.join(opts)}]"
+
+                lines.append(
+                    f"{indent}  {name:<20} {param_type:<10} = {format_value(value):<25} "
+                    f"({format_source(source)}){opts_str}"
+                )
+
+            lines.append("")
+
+        lines.append("=" * 78)
+        lines.append(
+            "Sources: Command Line | Environment Variable | Default Value | "
+            "Default Map | Interactive Prompt"
+        )
+        lines.append("=" * 78)
+
         return "\n".join(lines)
 
     def print_parameter_sources(
@@ -1019,7 +1133,8 @@ class Context:
         """Print parameter source information to stdout.
 
         This is a convenience method that calls
-        :meth:`format_parameter_sources` and prints the result.
+        :meth:`format_parameter_sources` and prints the result with
+        optional ANSI coloring.
 
         :param include_hidden: If ``True``, include hidden options in the
             output. Defaults to ``False``.
@@ -1045,21 +1160,38 @@ class Context:
             lines = output.split("\n")
             colored_lines: list[str] = []
             for line in lines:
-                if line.startswith("=") or line.startswith("-"):
+                if line.startswith("="):
                     colored_lines.append(style(line, fg="cyan"))
-                elif line.startswith("Command:"):
-                    colored_lines.append(style(line, fg="yellow", bold=True))
-                elif "=" in line and "(" in line:
-                    name_part, rest = line.split("=", 1)
-                    value_part, source_part = rest.rsplit("(", 1)
-                    source_part = "(" + source_part
+                elif line.startswith("-"):
+                    colored_lines.append(style(line, fg="cyan", dim=True))
+                elif line.startswith("Sources:"):
+                    colored_lines.append(style(line, fg="yellow", dim=True))
+                elif line.strip().startswith("Command:"):
+                    # Extract the command name
+                    prefix = line[: line.index("Command:")]
+                    cmd_part = line[line.index("Command:") :]
                     colored_lines.append(
-                        style(name_part.strip(), fg="green")
-                        + " = "
-                        + style(value_part.strip(), fg="white")
-                        + " "
-                        + style(source_part, fg="blue")
+                        prefix + style(cmd_part, fg="yellow", bold=True)
                     )
+                elif "=" in line and ("(Command" in line or "(Environment" in line or "(Default" in line or "(Interactive" in line):
+                    try:
+                        name_end = line.index("=")
+                        source_start = line.rindex("(")
+                        name_part = line[:name_end].rstrip()
+                        value_part = line[name_end + 1 : source_start].strip()
+                        source_part = line[source_start:]
+
+                        colored_lines.append(
+                            style(name_part, fg="green")
+                            + " "
+                            + style("=", fg="cyan")
+                            + " "
+                            + style(value_part, fg="white")
+                            + " "
+                            + style(source_part, fg="blue")
+                        )
+                    except ValueError:
+                        colored_lines.append(line)
                 else:
                     colored_lines.append(line)
             output = "\n".join(colored_lines)

@@ -886,14 +886,15 @@ class Context:
     def _get_param_by_name(self, name: str) -> Parameter | None:
         """Get a Parameter object by its name from the current command.
 
+        This only looks at params in self.command.params. Parameters with
+        expose_value=False (like --help, --version, --show-params) will
+        not be in ctx.params and thus won't be queried by this method.
+
         :meta private:
         """
         for param in self.command.params:
             if param.name == name:
                 return param
-        help_option = self.command.get_help_option(self)
-        if help_option is not None and help_option.name == name:
-            return help_option
         return None
 
     def _is_parameter_visible(self, name: str) -> bool:

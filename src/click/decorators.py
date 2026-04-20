@@ -562,6 +562,8 @@ def show_params_option(*param_decls: str, **kwargs: t.Any) -> t.Callable[[FC], F
 
     :param param_decls: One or more option names. Defaults to the single
         value ``"--show-params"``.
+    :param include_hidden: If ``True``, include hidden options in the
+        output. Defaults to ``False``.
     :param include_parents: If ``True``, include parameters from parent
         contexts (for nested commands). Defaults to ``True``.
     :param color: If ``True``, use ANSI colors in the output. If ``None``,
@@ -578,12 +580,14 @@ def show_params_option(*param_decls: str, **kwargs: t.Any) -> t.Callable[[FC], F
 
     .. versionadded:: 8.3
     """
+    include_hidden = kwargs.pop("include_hidden", False)
     include_parents = kwargs.pop("include_parents", True)
     color = kwargs.pop("color", None)
 
     def show_params(ctx: Context, param: Parameter, value: bool) -> None:
         if value and not ctx.resilient_parsing:
             ctx.print_parameter_sources(
+                include_hidden=include_hidden,
                 include_parents=include_parents,
                 color=color,
             )

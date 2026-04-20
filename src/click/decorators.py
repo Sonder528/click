@@ -549,3 +549,56 @@ def help_option(*param_decls: str, **kwargs: t.Any) -> t.Callable[[FC], FC]:
     kwargs.setdefault("callback", show_help)
 
     return option(*param_decls, **kwargs)
+
+
+def show_params_option(*param_decls: str, **kwargs: t.Any) -> t.Callable[[FC], FC]:
+    """Add a ``--show-params`` option which immediately prints detailed
+    information about all parameters, including their values and sources,
+    then exits the program.
+
+    This is useful for debugging parameter resolution issues. It shows
+    whether each parameter came from the command line, an environment
+    variable, a default value, the default map, or an interactive prompt.
+
+    :param param_decls: One or more option names. Defaults to the single
+        value ``"--show-params"``.
+    :param include_parents: If ``True``, include parameters from parent
+        contexts (for nested commands). Defaults to ``True``.
+    :param color: If ``True``, use ANSI colors in the output. If ``None``,
+        auto-detect. Defaults to ``None``.
+    :param kwargs: Extra arguments are passed to :func:`option`.
+
+    Example usage::
+
+        @click.command()
+        @click.option('--name', default='World')
+        @click.show_params_option()
+        def hello(name):
+            click.echo(f'Hello {name}!')
+
+    .. versionadded:: 8.3
+    """
+    include_parents = kwargs.pop("include_parents", True)
+    color = kwargs.pop("color", None)
+
+    def show_params(ctx: Context, param: Parameter, value: bool) -> None:
+        if value and not ctx.resilient_parsing:
+            ctx.print_parameter_sources(
+                include_parents=include_parents,
+                color=color,
+            )
+            ctx.exit()
+
+    if not param_decls:
+        param_decls = ("--show-params",)
+
+    kwargs.setdefault("is_flag", True)
+    kwargs.setdefault("expose_value", False)
+    kwargs.setdefault("is_eager", True)
+    kwargs.setdefault(
+        "help",
+        _("Show detailed parameter information (values and sources) and exit."),
+    )
+    kwargs.setdefault("callback", show_params)
+
+    return option(*param_decls, **kwargs)

@@ -1,5 +1,35 @@
 .. currentmodule:: click
 
+Version 8.3.3
+--------------
+
+Unreleased
+
+-   **Added parameter source debugging capabilities**: Added new methods and a
+    decorator to help debug where parameter values come from.
+
+    * New :class:`Context` methods:
+      - :meth:`Context.get_parameter_sources`: Returns a dictionary of all parameter
+        names to their :class:`ParameterSource` values.
+      - :meth:`Context.get_parameter_info`: Returns detailed information about a
+        single parameter including its value and source.
+      - :meth:`Context.get_all_parameter_info`: Returns detailed information about
+        all parameters in the current context.
+      - :meth:`Context.format_parameter_sources`: Formats parameter source
+        information as a human-readable string, ideal for debugging.
+      - :meth:`Context.print_parameter_sources`: Prints formatted parameter source
+        information to stdout, with optional ANSI coloring.
+
+    * New :func:`show_params_option` decorator: Adds a ``--show-params`` flag to
+      any command that, when used, prints detailed parameter information and exits.
+      This is extremely useful for debugging parameter resolution issues in
+      production code without modifying the command implementation.
+
+    These features work seamlessly with nested commands (groups), various parameter
+    types (options, arguments, flags, multiple values, nargs, etc.), and all
+    parameter sources (command line, environment variables, defaults, default_map,
+    and interactive prompts).
+
 Version 8.3.2
 --------------
 

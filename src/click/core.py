@@ -869,6 +869,203 @@ class Context:
         """
         return self._parameter_source.get(name)
 
+    def get_parameter_sources(self) -> dict[str, ParameterSource]:
+        """Get a dictionary mapping all parameter names to their sources.
+
+        This returns a copy of the internal parameter source tracking
+        dictionary. Only parameters that have been processed will have
+        entries in this dictionary.
+
+        :return: A dictionary mapping parameter names to their
+            :class:`~click.core.ParameterSource` values.
+
+        .. versionadded:: 8.3
+        """
+        return dict(self._parameter_source)
+
+    def get_parameter_info(self, name: str) -> dict[str, t.Any] | None:
+        """Get detailed information about a parameter, including its value
+        and source.
+
+        :param name: The name of the parameter.
+        :return: A dictionary with ``'value'`` and ``'source'`` keys, or
+            ``None`` if the parameter is not found.
+
+        .. versionadded:: 8.3
+        """
+        if name not in self.params:
+            return None
+
+        source = self.get_parameter_source(name)
+        return {
+            "name": name,
+            "value": self.params.get(name),
+            "source": source,
+        }
+
+    def get_all_parameter_info(self) -> list[dict[str, t.Any]]:
+        """Get detailed information about all parameters, including their
+        values and sources.
+
+        This method returns a list of dictionaries, each containing
+        information about a parameter. For nested commands, it will also
+        include information from parent contexts.
+
+        :return: A list of dictionaries, each with ``'name'``, ``'value'``,
+            ``'source'``, and ``'command'`` keys.
+
+        .. versionadded:: 8.3
+        """
+        result: list[dict[str, t.Any]] = []
+        command_name = self.info_name or self.command.name or "unknown"
+
+        for name in self.params:
+            info = self.get_parameter_info(name)
+            if info is not None:
+                info["command"] = command_name
+                result.append(info)
+
+        return result
+
+    def format_parameter_sources(
+        self,
+        include_hidden: bool = False,
+        include_parents: bool = True,
+    ) -> str:
+        """Format parameter source information as a human-readable string.
+
+        This method creates a formatted string showing each parameter's
+        name, value, and source. It's useful for debugging parameter
+        resolution issues.
+
+        :param include_hidden: If ``True``, include hidden options in the
+            output. Defaults to ``False``.
+        :param include_parents: If ``True``, include parameters from parent
+            contexts (for nested commands). Defaults to ``True``.
+        :return: A formatted string with parameter information.
+
+        .. versionadded:: 8.3
+        """
+        lines: list[str] = []
+        sources_info: dict[ParameterSource, str] = {
+            ParameterSource.COMMANDLINE: "Command Line",
+            ParameterSource.ENVIRONMENT: "Environment Variable",
+            ParameterSource.DEFAULT: "Default Value",
+            ParameterSource.DEFAULT_MAP: "Default Map",
+            ParameterSource.PROMPT: "Interactive Prompt",
+        }
+
+        def format_value(value: t.Any) -> str:
+            if value is None:
+                return "None"
+            if isinstance(value, str):
+                return repr(value)
+            if isinstance(value, (list, tuple)):
+                return ", ".join(format_value(v) for v in value)
+            try:
+                return str(value)
+            except Exception:
+                return "<unprintable>"
+
+        def format_source(source: ParameterSource | None) -> str:
+            if source is None:
+                return "Unknown"
+            return sources_info.get(source, source.name)
+
+        all_info: list[dict[str, t.Any]] = []
+
+        if include_parents:
+            ctx: Context | None = self
+            while ctx is not None:
+                all_info.extend(ctx.get_all_parameter_info())
+                ctx = ctx.parent
+        else:
+            all_info.extend(self.get_all_parameter_info())
+
+        if not all_info:
+            return "No parameters found."
+
+        lines.append("=" * 70)
+        lines.append("Parameter Source Information")
+        lines.append("=" * 70)
+
+        current_command: str | None = None
+        for info in all_info:
+            cmd = info.get("command", "unknown")
+            if cmd != current_command:
+                if current_command is not None:
+                    lines.append("")
+                lines.append(f"Command: {cmd}")
+                lines.append("-" * 70)
+                current_command = cmd
+
+            name = info["name"]
+            value = info.get("value")
+            source = info.get("source")
+
+            lines.append(
+                f"  {name:<25} = {format_value(value):<30} ({format_source(source)})"
+            )
+
+        lines.append("=" * 70)
+        return "\n".join(lines)
+
+    def print_parameter_sources(
+        self,
+        include_hidden: bool = False,
+        include_parents: bool = True,
+        color: bool | None = None,
+    ) -> None:
+        """Print parameter source information to stdout.
+
+        This is a convenience method that calls
+        :meth:`format_parameter_sources` and prints the result.
+
+        :param include_hidden: If ``True``, include hidden options in the
+            output. Defaults to ``False``.
+        :param include_parents: If ``True``, include parameters from parent
+            contexts (for nested commands). Defaults to ``True``.
+        :param color: If ``True``, use ANSI colors in the output. If
+            ``None``, auto-detect. Defaults to ``None``.
+
+        .. versionadded:: 8.3
+        """
+        from .utils import echo
+        from .termui import style
+
+        output = self.format_parameter_sources(
+            include_hidden=include_hidden,
+            include_parents=include_parents,
+        )
+
+        if color is None:
+            color = self.color
+
+        if color:
+            lines = output.split("\n")
+            colored_lines: list[str] = []
+            for line in lines:
+                if line.startswith("=") or line.startswith("-"):
+                    colored_lines.append(style(line, fg="cyan"))
+                elif line.startswith("Command:"):
+                    colored_lines.append(style(line, fg="yellow", bold=True))
+                elif "=" in line and "(" in line:
+                    name_part, rest = line.split("=", 1)
+                    value_part, source_part = rest.rsplit("(", 1)
+                    source_part = "(" + source_part
+                    colored_lines.append(
+                        style(name_part.strip(), fg="green")
+                        + " = "
+                        + style(value_part.strip(), fg="white")
+                        + " "
+                        + style(source_part, fg="blue")
+                    )
+                else:
+                    colored_lines.append(line)
+            output = "\n".join(colored_lines)
+
+        echo(output, color=color)
+
 
 class Command:
     """Commands are the basic building block of command line interfaces in
